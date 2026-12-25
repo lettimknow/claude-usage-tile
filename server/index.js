@@ -16,7 +16,7 @@ const os = require("os");
 const path = require("path");
 
 const SERVER_NAME = "claude-usage-tile";
-const SERVER_VERSION = "0.6.3";
+const SERVER_VERSION = "0.6.4";
 const TOOL_NAME = "get_usage_stats";
 const CACHE_VERSION = 7;
 
