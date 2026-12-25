@@ -30,6 +30,18 @@ test("a model newer than the table takes the latest price in its family, others 
   assert.equal(price("unknown"), null);
 });
 
+test("grid levels: quartiles of the active days, outliers apart, the same at any scale", () => {
+  const levelsOf = new Function(cut("function levelsOf", "// Days before the selected period") + "return levelsOf;")();
+  const levels = (days) => days.map(levelsOf(days));
+  const days = [1, 2, 3, 4, 5, 6, 7, 8];
+  assert.deepEqual(levels(days), [1, 1, 2, 2, 3, 3, 4, 4]);
+  assert.deepEqual(levels(days.map((n) => n * 1e8)), levels(days));
+  assert.deepEqual(levels([...days, 100]), [1, 1, 2, 2, 3, 3, 4, 4, 5]);
+  assert.deepEqual(levels([5]), [4]);
+  assert.equal(levelsOf(days)(0), 1); // messages but no tokens
+  assert.equal(levelsOf([])(0), 1);
+});
+
 test("the server counts each API response once, across lines and forked sessions", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "usage-tile-"));
   const project = path.join(home, "projects", "p");
