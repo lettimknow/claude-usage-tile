@@ -34,7 +34,7 @@
   :root:not([data-theme="light"]) {
     --page: #151515; --ink: #f0efec; --muted: #898781; --layer: 252 252 251;
     --heat-1: oklch(0.42 0.05 262); --heat-2: oklch(0.5 0.09 262); --heat-3: oklch(0.59 0.13 262);
-    --heat-4: oklch(0.69 0.14 262); --heat-5: oklch(0.87 0.08 250);
+    --heat-4: oklch(0.69 0.14 262); --heat-5: oklch(0.86 0.07 252);
     --m1: #5a84dc; --m2: #6f93e2; --m3: #8ba7ea; --m4: #a9bdf0; --m5: #c9d5f5; --m6: #dde5f9;
     --tip-bg: #f0efec; --tip-fg: #151515; --note-bg: #1d2a3d; --note-ink: #9ec5f4; --focus: #86b6ef;
     color-scheme: dark;
@@ -43,7 +43,7 @@
 :root[data-theme="dark"] {
   --page: #151515; --ink: #f0efec; --muted: #898781; --layer: 252 252 251;
   --heat-1: oklch(0.42 0.05 262); --heat-2: oklch(0.5 0.09 262); --heat-3: oklch(0.59 0.13 262);
-  --heat-4: oklch(0.69 0.14 262); --heat-5: oklch(0.87 0.08 250);
+  --heat-4: oklch(0.69 0.14 262); --heat-5: oklch(0.86 0.07 252);
   --m1: #5a84dc; --m2: #6f93e2; --m3: #8ba7ea; --m4: #a9bdf0; --m5: #c9d5f5; --m6: #dde5f9;
   --tip-bg: #f0efec; --tip-fg: #151515; --note-bg: #1d2a3d; --note-ink: #9ec5f4; --focus: #86b6ef;
   color-scheme: dark;
@@ -270,8 +270,8 @@ a { color: inherit; }
   var intFmt = new Intl.NumberFormat("en-US");
   function fmtInt(n) { return intFmt.format(Math.round(n)); }
   function fmtTokens(n) {
-    if (n >= 1e9) return (n / 1e9).toFixed(1) + "B";
-    if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+    if (n >= 999950000) return (n / 1e9).toFixed(1) + "B";
+    if (n >= 999950) return (n / 1e6).toFixed(1) + "M";
     if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
     return String(Math.round(n));
   }
@@ -294,10 +294,14 @@ a { color: inherit; }
     return (h - 12) + " PM";
   }
   function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+  // "opus-4-5" of "claude-opus-4-5-20251101", "claude-opus-4-5@20251101" or "claude-opus-4-5[1m]";
+  // nothing for a model that isn't Claude.
+  function claudeId(id) {
+    return id.indexOf("claude-") === 0 ? id.slice(7).replace(/[@\[].*$/, "").replace(/-\d{8}$/, "") : "";
+  }
   function modelName(id) {
     if (!id || id === "unknown") return "Unknown";
-    if (id.indexOf("claude-") !== 0) return id;
-    var parts = id.slice(7).replace(/\[.*\]$/, "").replace(/-\d{8}$/, "").split("-");
+    var parts = claudeId(id).split("-");
     var family = parts.filter(function (p) { return /^[a-z]/i.test(p); })[0];
     var nums = parts.filter(function (p) { return /^\d+$/.test(p); });
     if (!family) return id;
@@ -339,12 +343,10 @@ a { color: inherit; }
   // A usage key is a model id with what changes its price: "|fast", "|us", "|long".
   // The price in the order of the usage numbers: input, output, cache read, cache write 5m and 1h.
   function priceOf(key) {
-    var parts = key.split("|");
-    var id = parts[0].replace(/^claude-/, "").replace(/\[.*\]$/, "").replace(/-\d{8}$/, "");
-    var family = id.split("-")[0] + "-";
+    var parts = key.split("|"), id = claudeId(parts[0]), family = id.split("-")[0] + "-";
     var p = PRICES[id] || PRICES[Object.keys(PRICES).find(function (k) { return k.indexOf(family) === 0; })];
     if (!p) return null;
-    var k = parts.slice(1).reduce(function (a, flag) { return a * TIMES[flag]; }, 1);
+    var k = parts.slice(1).reduce(function (a, flag) { return a * (TIMES[flag] || 1); }, 1);
     return [p[0], p[0] * 5, p[1], p[0] * 1.25, p[0] * 2].map(function (x) { return x * k; });
   }
   // One day at API prices. A model that isn't from a Claude family counts as $0 and flags the day.
@@ -376,7 +378,7 @@ a { color: inherit; }
     var peak = null, best = 0;
     for (var h = 0; h < 24; h++) if ((hours[h] || 0) > best) { best = hours[h]; peak = h; }
     var favorite = null;
-    Object.keys(byModel).forEach(function (m) { if (favorite === null || byModel[m] > byModel[favorite]) favorite = m; });
+    Object.keys(byModel).forEach(function (m) { if (byModel[m] > (favorite ? byModel[favorite] : 0)) favorite = m; });
     return { start: start, days: days, sessions: sessions.length, messages: messages, total: total, active: active,
              peak: peak, favorite: favorite, byModel: byModel, cost: cost };
   }
@@ -696,6 +698,7 @@ a { color: inherit; }
     else if (kind === "noserver") p.innerHTML = "Example data. The local server isn't reachable: check that the Claude Code Usage Tile extension is installed and turned on in Claude Settings → Extensions, then reopen the tile. See the " + link + ".";
     else if (kind === "allow") { p.textContent = "Allow this tile to read usage totals from the local server."; button = "Show my stats"; }
     else if (kind === "toolerror") p.textContent = "The local server couldn't read your transcripts: " + (detail || "unknown error") + ".";
+    else if (kind === "update") p.innerHTML = "This tile needs a newer Claude Code Usage Tile extension: update it, then reopen the tile. See the " + link + ".";
     else if (kind === "unavailable") p.textContent = "The local server didn't answer. Reopen the tile in a moment.";
     else if (kind === "stale") p.textContent = "Couldn't refresh just now. Showing the last numbers.";
     el.appendChild(p);
@@ -718,6 +721,7 @@ a { color: inherit; }
       note("toolerror", "unexpected answer from the server");
       return;
     }
+    if (payload.days.some(function (d) { return !d.usage; })) { note("update"); return; } // extension before 0.6.0
     state.data = payload;
     state.example = false;
     note(null);

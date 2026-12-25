@@ -9,9 +9,11 @@ const { spawnSync } = require("child_process");
 
 const tile = fs.readFileSync(path.join(__dirname, "tile.html"), "utf8");
 const cut = (from, to) => tile.slice(tile.indexOf(from), tile.indexOf(to));
-const priceOf = new Function(
-  cut("var PRICES = {", "var WEB_SEARCH") + cut("function priceOf", "// One day at API prices") + "return priceOf;")();
-const price = (key) => priceOf(key) && priceOf(key).map((x) => Number(x.toFixed(6)));
+const { priceOf, modelName, fmtTokens } = new Function(
+  cut("var PRICES = {", "var WEB_SEARCH") + cut("function fmtTokens", "function fmtTick") +
+  cut("function cap(", "function ymd") + cut("function priceOf", "// One day at API prices") +
+  "return { priceOf, modelName, fmtTokens };")();
+const price =(key) => priceOf(key) && priceOf(key).map((x) => Number(x.toFixed(6)));
 
 test("prices match the pricing page: input, output, cache read, cache write 5m and 1h", () => {
   assert.deepEqual(price("claude-fable-5-2"), [8, 40, 0.2, 10, 16]);
@@ -27,7 +29,21 @@ test("a model newer than the table takes the latest price in its family, others 
   assert.deepEqual(price("claude-opus-9"), price("claude-opus-5-6"));
   assert.deepEqual(price("claude-haiku-6-20270101"), price("claude-haiku-5-5"));
   assert.equal(price("some-local-model"), null);
+  assert.equal(price("opus-mt-en-ru"), null);
   assert.equal(price("unknown"), null);
+});
+
+test("ids with a cloud's date, a context mark or a price mark the tile doesn't know", () => {
+  assert.deepEqual(price("claude-opus-4-5@20251101"), price("claude-opus-4-5"));
+  assert.deepEqual(price("claude-opus-5-6[1m]|fast"), price("claude-opus-5-6|fast"));
+  assert.deepEqual(price("claude-opus-5-6|new"), price("claude-opus-5-6"));
+  assert.deepEqual(["claude-opus-4-5@20251101", "claude-opus-5-6[1m]", "claude-3-5-haiku-20241022", "opus-mt-en-ru", "unknown"]
+    .map(modelName), ["Opus 4.5", "Opus 5.6", "Haiku 3.5", "opus-mt-en-ru", "Unknown"]);
+});
+
+test("token counts round into the next unit", () => {
+  assert.deepEqual([999, 1000, 999949, 999950, 999949999, 999950000].map(fmtTokens),
+    ["999", "1.0k", "999.9k", "1.0M", "999.9M", "1.0B"]);
 });
 
 test("grid levels: quartiles of the active days, outliers apart, the same at any scale", () => {

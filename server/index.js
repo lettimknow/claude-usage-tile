@@ -268,7 +268,7 @@ function saveCache(cache) {
   const file = cacheFile();
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
+    const tmp = `${file}.${process.pid}.tmp`; // every session runs its own server
     fs.writeFileSync(tmp, JSON.stringify(cache));
     fs.renameSync(tmp, file);
   } catch (error) {
