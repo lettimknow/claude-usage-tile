@@ -246,24 +246,21 @@ a { color: inherit; }
   var RAMP = 6; // shades of one blue, darkest for the biggest model; past five, the rest fold into Other
   var OTHER = "\u0000other";
 
-  // Claude API prices in $ per million tokens: input, output, cache read, cache write 5m and 1h
-  // (platform.claude.com/docs/en/about-claude/pricing, November 2026).
+  // Claude API prices in $ per million tokens: [input, cache read]. The other three follow from
+  // the input price on every model, see priceOf. Each family runs newest first: a model missing
+  // here takes the price of the first one in its family.
+  // (platform.claude.com/docs/en/about-claude/pricing, December 2026)
   var PRICES = {
-    "fable-5-2": [8, 40, 0.2, 10, 16], "mythos-5-2": [8, 40, 0.2, 10, 16],
-    "fable-5-1": [10, 50, 0.25, 12.5, 20], "mythos-5-1": [10, 50, 0.25, 12.5, 20],
-    "fable-5": [10, 50, 1, 12.5, 20], "mythos-5": [10, 50, 1, 12.5, 20],
-    "opus-5-5": [4, 20, 0.2, 5, 8],
-    "opus-5": [5, 25, 0.5, 6.25, 10], "opus-4-8": [5, 25, 0.5, 6.25, 10], "opus-4-7": [5, 25, 0.5, 6.25, 10],
-    "opus-4-6": [5, 25, 0.5, 6.25, 10], "opus-4-5": [5, 25, 0.5, 6.25, 10],
-    "opus-4-1": [15, 75, 1.5, 18.75, 30], "opus-4": [15, 75, 1.5, 18.75, 30],
-    "sonnet-5-5": [2, 10, 0.1, 2.5, 4], "sonnet-5": [2, 10, 0.2, 2.5, 4],
-    "sonnet-4-6": [3, 15, 0.3, 3.75, 6], "sonnet-4-5": [3, 15, 0.3, 3.75, 6], "sonnet-4": [3, 15, 0.3, 3.75, 6],
-    "haiku-5-5": [0.1, 0.5, 0.01, 0.125, 0.2], // prompts up to 100K tokens; longer ones: LONG
-    "haiku-4-5": [1, 5, 0.1, 1.25, 2]
+    "fable-5-2": [8, 0.2], "fable-5-1": [10, 0.25], "fable-5": [10, 1],
+    "mythos-5-2": [8, 0.2], "mythos-5-1": [10, 0.25], "mythos-5": [10, 1],
+    "opus-5-6": [4, 0.2], "opus-5-5": [4, 0.2], "opus-5": [5, 0.5], "opus-4-8": [5, 0.5], "opus-4-7": [5, 0.5],
+    "opus-4-6": [5, 0.5], "opus-4-5": [5, 0.5], "opus-4-1": [15, 1.5], "opus-4": [15, 1.5],
+    "sonnet-5-6": [2, 0.1], "sonnet-5-5": [2, 0.1], "sonnet-5": [2, 0.2],
+    "sonnet-4-6": [3, 0.3], "sonnet-4-5": [3, 0.3], "sonnet-4": [3, 0.3],
+    "haiku-5-5": [0.1, 0.01], "haiku-4-5": [1, 0.1]
   };
-  var LONG = { "haiku-5-5": [0.5, 2.5, 0.05, 0.625, 1] }; // prompts over the model's tier ("|long")
-  var FAST = { "fable-5-2": 2, "mythos-5-2": 2, "opus-5-5": 2, "opus-5": 2, "opus-4-8": 2 }; // x the rates above
-  var US_ONLY = 1.1; // inference_geo "us", on every kind of token
+  // What multiplies the whole price: fast mode, US-only inference, a Haiku 5.5 prompt over 100K tokens.
+  var TIMES = { fast: 2, us: 1.1, long: 5 };
   var WEB_SEARCH = 0.01; // $ per search
 
   var state = { data: null, example: false, range: "all", view: "overview", factPick: {}, mcp: null };
@@ -323,14 +320,9 @@ a { color: inherit; }
   function inRange(date, start) { return !start || date >= start; }
 
   // Tokens of each model on one day (input, output, cache reads and writes, each API response
-  // once) with their cost at API prices. Servers before 0.6.0 send only totals that count a
-  // response on every transcript line it repeats on: those stand in, with no cost.
+  // once) with their cost at API prices.
   function modelsOf(day) {
     var out = {};
-    if (!day.usage) {
-      Object.keys(day.tokens || {}).forEach(function (id) { out[id] = { tokens: day.tokens[id], dollars: 0, unpriced: false }; });
-      return out;
-    }
     Object.keys(day.usage).forEach(function (key) {
       var u = day.usage[key], p = priceOf(key), id = key.split("|")[0];
       var m = out[id] || (out[id] = { tokens: 0, dollars: 0, unpriced: false });
@@ -345,19 +337,18 @@ a { color: inherit; }
   }
 
   // A usage key is a model id with what changes its price: "|fast", "|us", "|long".
+  // The price in the order of the usage numbers: input, output, cache read, cache write 5m and 1h.
   function priceOf(key) {
-    var parts = String(key).split("|");
+    var parts = key.split("|");
     var id = parts[0].replace(/^claude-/, "").replace(/\[.*\]$/, "").replace(/-\d{8}$/, "");
-    var has = function (flag) { return parts.indexOf(flag, 1) > 0; };
-    var p = has("long") ? LONG[id] : PRICES[id];
-    if (!p || (has("fast") && !FAST[id])) return null;
-    var k = (has("fast") ? FAST[id] : 1) * (has("us") ? US_ONLY : 1);
-    return p.map(function (x) { return x * k; });
+    var family = id.split("-")[0] + "-";
+    var p = PRICES[id] || PRICES[Object.keys(PRICES).find(function (k) { return k.indexOf(family) === 0; })];
+    if (!p) return null;
+    var k = parts.slice(1).reduce(function (a, flag) { return a * TIMES[flag]; }, 1);
+    return [p[0], p[0] * 5, p[1], p[0] * 1.25, p[0] * 2].map(function (x) { return x * k; });
   }
-  // One day at API prices (servers before 0.6.0 send no usage: null). A model or variant
-  // missing from the price tables counts as $0 and flags the day.
+  // One day at API prices. A model that isn't from a Claude family counts as $0 and flags the day.
   function costOf(day) {
-    if (!day.usage) return null;
     var ms = modelsOf(day), dollars = (day.webSearches || 0) * WEB_SEARCH, unpriced = false;
     Object.keys(ms).forEach(function (id) { dollars += ms[id].dollars; unpriced = unpriced || ms[id].unpriced; });
     return { dollars: dollars, unpriced: unpriced };
@@ -367,7 +358,7 @@ a { color: inherit; }
     var start = rangeStart();
     var days = data.days.filter(function (d) { return inRange(d.date, start); });
     var sessions = data.sessions.filter(function (s) { return inRange(s[0], start); });
-    var byModel = {}, total = 0, messages = 0, active = 0, cost = null;
+    var byModel = {}, total = 0, messages = 0, active = 0, cost = 0;
     days.forEach(function (d) {
       messages += d.messages;
       if (d.messages > 0) active++;
@@ -377,8 +368,7 @@ a { color: inherit; }
         var m = modelName(id);
         byModel[m] = (byModel[m] || 0) + ms[id].tokens; total += ms[id].tokens;
       });
-      var c = costOf(d);
-      if (c) cost = { dollars: (cost ? cost.dollars : 0) + c.dollars, unpriced: !!(cost && cost.unpriced) || c.unpriced };
+      cost += costOf(d).dollars;
     });
     // Peak hour: the start hour with the most sessions; ties go to the earlier hour.
     var hours = {};
@@ -410,7 +400,7 @@ a { color: inherit; }
     $("v-sessions").textContent = fmtInt(sum.sessions);
     $("v-messages").textContent = fmtInt(sum.messages);
     $("v-tokens").textContent = fmtTokens(sum.total);
-    $("v-cost").textContent = sum.cost ? fmtCost(sum.cost.dollars) : "";
+    $("v-cost").textContent = fmtCost(sum.cost);
     $("v-days").textContent = fmtInt(sum.active);
     $("v-peak").textContent = sum.peak === null ? "–" : fmtHour(sum.peak);
     $("v-model").textContent = sum.favorite || "–";
@@ -466,7 +456,6 @@ a { color: inherit; }
 
   function renderModels(data, sum) {
     var days = data.days.filter(function (d) { return inRange(d.date, sum.start); });
-    var priced = days.some(function (d) { return !!d.usage; });
     // Series by display name, each with the ids it covers: [tokens, dollars, unpriced].
     var per = {}, members = {};
     days.forEach(function (d) {
@@ -502,7 +491,7 @@ a { color: inherit; }
       list.appendChild(empty);
     }
     // A series with only unpriced usage shows no cost rather than $0.
-    var costText = function (p) { return priced && !(p[2] && !p[1]) ? " " + fmtCost(p[1]) : ""; };
+    var costText = function (p) { return p[2] && !p[1] ? "" : " " + fmtCost(p[1]); };
     models.forEach(function (m) {
       var li = document.createElement("li");
       li.innerHTML = '<span class="name"><span class="sw"></span><span></span></span><span class="amt"></span><span class="pct"></span>';
@@ -512,7 +501,7 @@ a { color: inherit; }
       li.querySelector(".pct").textContent = (total ? (per[m][0] / total) * 100 : 0).toFixed(1) + "%";
       list.appendChild(li);
     });
-    renderChart(days, models, shade, members, priced);
+    renderChart(days, models, shade, members);
   }
 
   // Scale step: 1, 2, 3 or 5 x 10^n, about five steps to the top of the busiest day.
@@ -522,7 +511,7 @@ a { color: inherit; }
     for (var i = 0; i < steps.length; i++) if (steps[i] * mag >= raw) return steps[i] * mag;
     return 10 * mag;
   }
-  function renderChart(days, models, shade, members, priced) {
+  function renderChart(days, models, shade, members) {
     var plot = $("plot"), yaxis = $("yaxis"), xaxis = $("xaxis");
     plot.replaceChildren(); yaxis.replaceChildren(); xaxis.replaceChildren();
     var bars = days.map(function (d) {
@@ -533,7 +522,6 @@ a { color: inherit; }
       return { date: d.date, parts: parts, total: parts.reduce(function (a, p) { return a + p[1]; }, 0), cost: costOf(d) };
     }).filter(function (b) { return b.total > 0; });
     plot._bars = bars;
-    plot._priced = priced;
     if (!bars.length) return;
     var max = Math.max.apply(null, bars.map(function (b) { return b.total; }));
     var step = niceStep(max / 5), top = Math.ceil(max / step) * step;
@@ -616,17 +604,17 @@ a { color: inherit; }
     if (!cell || cell.classList.contains("future") || !state.data) return;
     var row = state.data.days.find(function (d) { return d.date === cell.dataset.date; });
     // Tokens lead, the measure the grid is shaded by, with their cost at API prices; messages
-    // and sessions that ran that day follow (older servers send only the sessions started that day).
+    // and sessions that ran that day follow.
     var msgs = row ? row.messages : 0;
-    var sess = row ? (typeof row.activeSessions === "number" ? row.activeSessions : row.sessions) : 0;
+    var sess = row ? row.activeSessions : 0;
     var tokens = row ? tokensOf(row) : 0;
     var cost = row ? costOf(row) : null;
     var msgText = fmtInt(msgs) + (msgs === 1 ? " message" : " messages");
     var sessText = fmtInt(sess) + (sess === 1 ? " session" : " sessions");
     showTip('<div class="muted">' + esc(dayFmt.format(parseYmd(cell.dataset.date))) + "</div>" +
-      (tokens ? "<b>" + fmtTokens(tokens) + " tokens" + (cost ? ' <span class="cost">' + fmtCost(cost.dollars) + "</span>" : "") + "</b>" +
+      (tokens ? "<b>" + fmtTokens(tokens) + ' tokens <span class="cost">' + fmtCost(cost.dollars) + "</span></b>" +
                 '<div class="muted">' + msgText + " · " + sessText + "</div>" +
-                (cost && cost.unpriced ? '<div class="muted">+ unpriced models</div>' : "")
+                (cost.unpriced ? '<div class="muted">+ unpriced models</div>' : "")
         : msgs ? "<b>" + msgText + "</b>" + '<div class="muted">' + sessText + "</div>"
         : "<b>No activity</b>"), cell);
   });
@@ -639,13 +627,13 @@ a { color: inherit; }
     if (!b) return;
     var lines = b.parts.map(function (p) {
       return '<div class="row"><span>' + esc(p[0] === OTHER ? "Other" : p[0]) + "</span><span>" + fmtTokens(p[1]) +
-        (plot._priced && p[2] ? ' <span class="cost">' + fmtCost(p[2]) + "</span>" : "") + "</span></div>";
+        (p[2] ?' <span class="cost">' + fmtCost(p[2]) + "</span>" : "") + "</span></div>";
     });
     // The date dimmed, as in the grid's tooltip; with two models or more, the day's total under a
     // thin line, the same tokens and cost as the grid shows for that day (web searches included).
     if (b.parts.length > 1) {
       lines.push('<div class="row total"><span>Total</span><span>' + fmtTokens(b.total) +
-        (plot._priced && b.cost ? ' <span class="cost">' + fmtCost(b.cost.dollars) + "</span>" : "") + "</span></div>");
+        ' <span class="cost">' + fmtCost(b.cost.dollars) + "</span></span></div>");
     }
     showTip('<div class="muted">' + esc(dayFmt.format(parseYmd(b.date))) + "</div>" + lines.join(""), col.querySelector(".stack") || col);
   });
